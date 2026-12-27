@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.1)"
         required: true
         type: string
 
@@ -25,11 +25,15 @@ jobs:
         run: swift test
 
       - name: Import signing certificate (optional)
-        if: ${{ secrets.SIGNING_CERT_P12_BASE64 != '' && secrets.SIGNING_CERT_PASSPHRASE != '' }}
         env:
           CERT_B64: ${{ secrets.SIGNING_CERT_P12_BASE64 }}
           CERT_PASS: ${{ secrets.SIGNING_CERT_PASSPHRASE }}
         run: |
+          if [[ -z "$CERT_B64" || -z "$CERT_PASS" ]]; then
+            echo "No signing certificate secrets configured; build will fall back to ad-hoc signing."
+            exit 0
+          fi
+
           KEYCHAIN_PATH="$RUNNER_TEMP/brightkey-signing.keychain-db"
           KEYCHAIN_PASS="$(openssl rand -hex 16)"
           CERT_FILE="$RUNNER_TEMP/BrightKeyCodeSigning.p12"
@@ -52,10 +56,16 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          gh release create "$TAG" \
-            dist/BrightKey.dmg \
-            dist/BrightKey.dmg.sha256 \
-            --title "BrightKey $TAG" \
-            --generate-notes
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/BrightKey.dmg dist/BrightKey.dmg.sha256 --clobber
+          else
+            gh release create "$TAG" \
+              dist/BrightKey.dmg \
+              dist/BrightKey.dmg.sha256 \
+              --title "BrightKey $TAG" \
+              --generate-notes
+          fi
